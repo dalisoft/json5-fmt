@@ -309,6 +309,7 @@ fn read_io_snapshot(_pid: u32) -> Option<IoSnapshot> {
 struct BenchConfig {
     benchmark_steps: Vec<usize>,
     benchmark_tools: Vec<BenchTool>,
+    hooks: Vec<Hook>,
 }
 
 #[derive(Debug)]
@@ -316,6 +317,12 @@ struct BenchTool {
     name: String,
     bin: String,
     args: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+struct Hook {
+    hook_type: String,
+    command: String,
 }
 
 struct ResolvedTool {
@@ -349,6 +356,7 @@ fn main() -> io::Result<()> {
         .max(1);
 
     let tools = resolve_tools(&root_dir, &config.benchmark_tools);
+    run_hooks(&root_dir, &config.hooks, "before_all")?;
 
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
@@ -396,16 +404,20 @@ fn main() -> io::Result<()> {
         } else {
             line!(&mut out, "## Target ({} files)", step)?;
         }
+        run_hooks(&root_dir, &config.hooks, "before_each")?;
         generate_files(&files_dir, *step)?;
 
         let md_path = run_hyperfine(&root_dir, &files_dir, &tools)?;
-        append_markdown(&mut out, &md_path)?;
+        append_hyperfine_markdown(&mut out, &md_path)?;
         let _ = fs::remove_file(md_path);
         line!(&mut out)?;
         write_resource_section(&mut out, &tools, &files_dir, resource_runs)?;
         line!(&mut out)?;
         cleanup_files(&files_dir)?;
+        run_hooks(&root_dir, &config.hooks, "after_each")?;
     }
+
+    run_hooks(&root_dir, &config.hooks, "after_all")?;
     Ok(())
 }
 
@@ -422,8 +434,10 @@ fn read_config(path: &Path) -> io::Result<BenchConfig> {
 fn parse_yaml_config(input: &str) -> io::Result<BenchConfig> {
     let mut steps = Vec::new();
     let mut tools = Vec::new();
+    let mut hooks = Vec::new();
     let mut section = "";
     let mut current: Option<BenchTool> = None;
+    let mut current_hook: Option<Hook> = None;
 
     for raw in input.lines() {
         let line = raw.split('#').next().unwrap_or("").trim_end();
@@ -439,6 +453,10 @@ fn parse_yaml_config(input: &str) -> io::Result<BenchConfig> {
             section = "tools";
             continue;
         }
+        if trimmed == "hooks:" {
+            section = "hooks";
+            continue;
+        }
 
         match section {
             "steps" => {
@@ -451,6 +469,9 @@ fn parse_yaml_config(input: &str) -> io::Result<BenchConfig> {
             }
             "tools" => {
                 if trimmed.starts_with('-') {
+                    if let Some(hook) = current_hook.take() {
+                        hooks.push(hook);
+                    }
                     if let Some(tool) = current.take() {
                         tools.push(tool);
                     }
@@ -472,12 +493,38 @@ fn parse_yaml_config(input: &str) -> io::Result<BenchConfig> {
                     }
                 }
             }
+            "hooks" => {
+                if trimmed.starts_with('-') {
+                    if let Some(tool) = current.take() {
+                        tools.push(tool);
+                    }
+                    if let Some(hook) = current_hook.take() {
+                        hooks.push(hook);
+                    }
+                    let hook_type = parse_kv_value(trimmed, "type").unwrap_or_default();
+                    current_hook = Some(Hook {
+                        hook_type,
+                        command: String::new(),
+                    });
+                    continue;
+                }
+                if let Some(hook) = current_hook.as_mut() {
+                    if let Some(value) = parse_kv_value(trimmed, "type") {
+                        hook.hook_type = value;
+                    } else if let Some(value) = parse_kv_value(trimmed, "command") {
+                        hook.command = value;
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     if let Some(tool) = current.take() {
         tools.push(tool);
+    }
+    if let Some(hook) = current_hook.take() {
+        hooks.push(hook);
     }
 
     if steps.is_empty() || tools.is_empty() {
@@ -490,6 +537,7 @@ fn parse_yaml_config(input: &str) -> io::Result<BenchConfig> {
     Ok(BenchConfig {
         benchmark_steps: steps,
         benchmark_tools: tools,
+        hooks,
     })
 }
 
@@ -529,6 +577,71 @@ fn parse_inline_args(value: &str) -> Vec<String> {
         }
     }
     out
+}
+
+fn parse_command(command: &str) -> io::Result<Vec<String>> {
+    let mut args = Vec::new();
+    let mut current = String::new();
+    let mut chars = command.chars().peekable();
+    let mut in_single = false;
+    let mut in_double = false;
+
+    while let Some(ch) = chars.next() {
+        if in_single {
+            if ch == '\'' {
+                in_single = false;
+            } else {
+                current.push(ch);
+            }
+            continue;
+        }
+        if in_double {
+            match ch {
+                '"' => in_double = false,
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                }
+                _ => current.push(ch),
+            }
+            continue;
+        }
+        match ch {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    current.push(next);
+                }
+            }
+            c if c.is_whitespace() => {
+                if !current.is_empty() {
+                    args.push(current.clone());
+                    current.clear();
+                }
+            }
+            _ => current.push(ch),
+        }
+    }
+
+    if in_single || in_double {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unterminated quote in hook command",
+        ));
+    }
+
+    if !current.is_empty() {
+        args.push(current);
+    }
+    if args.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "hook command is empty",
+        ));
+    }
+    Ok(args)
 }
 
 #[derive(Debug)]
@@ -755,13 +868,19 @@ fn parse_json_config(input: &str) -> io::Result<BenchConfig> {
     let tools_val = get_object_value(&obj, "benchmark_tools").ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidData, "missing benchmark_tools")
     })?;
+    let hooks_val = get_object_value(&obj, "hooks");
 
     let steps = parse_json_steps(steps_val)?;
     let tools = parse_json_tools(tools_val)?;
+    let hooks = hooks_val
+        .map(parse_json_hooks)
+        .transpose()?
+        .unwrap_or_default();
 
     Ok(BenchConfig {
         benchmark_steps: steps,
         benchmark_tools: tools,
+        hooks,
     })
 }
 
@@ -848,6 +967,51 @@ fn parse_json_tools(value: &JsonValue) -> io::Result<Vec<BenchTool>> {
     Ok(tools)
 }
 
+fn parse_json_hooks(value: &JsonValue) -> io::Result<Vec<Hook>> {
+    let mut hooks = Vec::new();
+    let arr = match value {
+        JsonValue::Array(items) => items,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "hooks must be an array",
+            ))
+        }
+    };
+
+    for item in arr {
+        let obj = match item {
+            JsonValue::Object(obj) => obj,
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "hook must be an object",
+                ))
+            }
+        };
+        let hook_type = match get_object_value(obj, "type") {
+            Some(JsonValue::String(val)) => val.clone(),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "hook.type missing or invalid",
+                ))
+            }
+        };
+        let command = match get_object_value(obj, "command") {
+            Some(JsonValue::String(val)) => val.clone(),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "hook.command missing or invalid",
+                ))
+            }
+        };
+        hooks.push(Hook { hook_type, command });
+    }
+    Ok(hooks)
+}
+
 fn resolve_tools(root: &Path, tools: &[BenchTool]) -> Vec<ResolvedTool> {
     tools
         .iter()
@@ -862,6 +1026,47 @@ fn resolve_tools(root: &Path, tools: &[BenchTool]) -> Vec<ResolvedTool> {
             }
         })
         .collect()
+}
+
+fn run_hooks(root: &Path, hooks: &[Hook], hook_type: &str) -> io::Result<()> {
+    for hook in hooks.iter().filter(|h| h.hook_type == hook_type) {
+        let mut args = parse_command(&hook.command)?;
+        if let Some(resolved) = resolve_hook_bin(root, &args[0]) {
+            args[0] = resolved;
+        }
+        let mut cmd = Command::new(&args[0]);
+        if args.len() > 1 {
+            cmd.args(&args[1..]);
+        }
+        let status = cmd
+            .current_dir(root)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status()?;
+        if !status.success() {
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                format!("hook `{}` failed with status {status}", hook.command),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_hook_bin(root: &Path, bin: &str) -> Option<String> {
+    if bin.contains(std::path::MAIN_SEPARATOR) {
+        return None;
+    }
+    let candidate = root.join("bench/node_modules/.bin").join(bin);
+    if candidate.exists() {
+        return candidate.to_str().map(|s| s.to_string());
+    }
+    let candidate = root.join("node_modules/.bin").join(bin);
+    if candidate.exists() {
+        return candidate.to_str().map(|s| s.to_string());
+    }
+    None
 }
 
 fn generate_files(dir: &Path, count: usize) -> io::Result<()> {
@@ -967,11 +1172,115 @@ fn run_hyperfine(root: &Path, files_dir: &Path, tools: &[ResolvedTool]) -> io::R
     Ok(tmp_path)
 }
 
-fn append_markdown<W: io::Write>(out: &mut W, path: &Path) -> io::Result<()> {
-    let file = fs::File::open(path)?;
-    let mut reader = io::BufReader::with_capacity(64 * 1024, file);
-    io::copy(&mut reader, out)?;
+struct HyperRow {
+    command: String,
+    mean: String,
+    min: String,
+    max: String,
+    rel: String,
+    mean_value: f64,
+}
+
+fn append_hyperfine_markdown<W: io::Write>(out: &mut W, path: &Path) -> io::Result<()> {
+    let content = fs::read_to_string(path)?;
+    let mut rows = Vec::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('|') || !trimmed.contains('`') {
+            continue;
+        }
+        let parts: Vec<_> = trimmed
+            .trim_matches('|')
+            .split('|')
+            .map(|s| s.trim())
+            .collect();
+        if parts.len() < 5 {
+            continue;
+        }
+        let command = parts[0].to_string();
+        let mean = parts[1].to_string();
+        let min = parts[2].to_string();
+        let max = parts[3].to_string();
+        let rel = parts[4].to_string();
+        let mean_value = parse_mean_ms(&mean).unwrap_or(f64::INFINITY);
+        rows.push(HyperRow {
+            command,
+            mean,
+            min,
+            max,
+            rel,
+            mean_value,
+        });
+    }
+
+    if rows.is_empty() {
+        let file = fs::File::open(path)?;
+        let mut reader = io::BufReader::with_capacity(64 * 1024, file);
+        io::copy(&mut reader, out)?;
+        return Ok(());
+    }
+
+    let cmd_width = rows
+        .iter()
+        .map(|r| r.command.len())
+        .max()
+        .unwrap_or(7)
+        .max("Command".len());
+    line!(
+        out,
+        "| {:<width$} | {:>11} | {:>9} | {:>9} | {:>11} |",
+        "Command",
+        "Mean \\[ms\\]",
+        "Min \\[ms\\]",
+        "Max \\[ms\\]",
+        "Relative",
+        width = cmd_width
+    )?;
+    let cmd_rule = "-".repeat(cmd_width.max(3));
+    line!(
+        out,
+        "| :{cmd_rule} | -----------: | ---------: | ---------: | -----------: |"
+    )?;
+
+    for row in &rows {
+        line!(
+            out,
+            "| {:<width$} | {:>11} | {:>9} | {:>9} | {:>11} |",
+            row.command,
+            row.mean,
+            row.min,
+            row.max,
+            row.rel,
+            width = cmd_width
+        )?;
+    }
+
+    let mut sorted = rows;
+    sorted.sort_by(|a, b| a.mean_value.partial_cmp(&b.mean_value).unwrap());
+    if let (Some(fast), Some(slow)) = (sorted.first(), sorted.last()) {
+        let fast_cmd = trim_backticks(&fast.command);
+        let slow_cmd = trim_backticks(&slow.command);
+        line!(out)?;
+        line!(out, "Fastest is: `{fast_cmd}`.")?;
+        line!(out, "Slowest is: `{slow_cmd}`.")?;
+    }
     Ok(())
+}
+
+fn parse_mean_ms(value: &str) -> Option<f64> {
+    value
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+}
+
+fn trim_backticks(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.starts_with('`') && trimmed.ends_with('`') && trimmed.len() >= 2 {
+        trimmed[1..trimmed.len() - 1].to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
 fn write_resource_section<W: io::Write>(

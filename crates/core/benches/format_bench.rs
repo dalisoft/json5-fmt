@@ -40,7 +40,10 @@ fn benchmark_format_with_comments(c: &mut Criterion) {
 fn benchmark_large_object(c: &mut Criterion) {
     let mut input = String::from("{");
     for i in 0..100 {
-        input.push_str(&format!("\"key{}\":\"value{}\",", i, i));
+        if i > 0 {
+            input.push(',');
+        }
+        input.push_str(&format!("\"key{}\":\"value{}\"", i, i));
     }
     input.push('}');
 

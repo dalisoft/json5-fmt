@@ -19,3 +19,6 @@ benchmark_tools:
   - name: json5-fmt
     bin: ./target/release/json5-fmt
     args: []
+hooks:
+  - type: after_all
+    command: prettier --ignore-path /dev/null --write docs

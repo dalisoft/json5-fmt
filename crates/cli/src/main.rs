@@ -1,4 +1,5 @@
 use json5_fmt_core::config::FormatterConfig;
+use json5_fmt_core::error::ParseError;
 use json5_fmt_core::formatter::Output;
 use json5_fmt_core::{check, format_with_output, FormatOptions, ParserOptions};
 use memmap2::Mmap;
@@ -102,6 +103,54 @@ struct FilePlan {
 struct FileError {
     path: PathBuf,
     message: String,
+    kind: FileErrorKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileErrorKind {
+    Parse,
+    Io,
+}
+
+impl FileError {
+    fn parse(path: PathBuf, err: ParseError) -> Self {
+        Self {
+            path,
+            message: err.to_string(),
+            kind: FileErrorKind::Parse,
+        }
+    }
+
+    fn io(path: PathBuf, err: io::Error) -> Self {
+        Self {
+            path,
+            message: err.to_string(),
+            kind: FileErrorKind::Io,
+        }
+    }
+}
+
+fn report_errors(errors: &[FileError]) {
+    let mut printed_parse = false;
+    let mut printed_other = false;
+    for error in errors {
+        match error.kind {
+            FileErrorKind::Parse => {
+                if !printed_parse {
+                    eprintln!("Invalid json files:");
+                    printed_parse = true;
+                }
+                eprintln!("{}: {}", error.path.display(), error.message);
+            }
+            FileErrorKind::Io => {
+                if !printed_other {
+                    eprintln!("Errors:");
+                    printed_other = true;
+                }
+                eprintln!("{}: {}", error.path.display(), error.message);
+            }
+        }
+    }
 }
 
 struct Timing {
@@ -266,10 +315,7 @@ fn check_files(patterns: &[String], timing: &mut Timing) -> i32 {
     }
 
     if !file_errors.is_empty() {
-        eprintln!("Errors:");
-        for error in &file_errors {
-            eprintln!("{}: {}", error.path.display(), error.message);
-        }
+        report_errors(&file_errors);
     }
 
     println!("Valid:");
@@ -290,18 +336,12 @@ fn check_files(patterns: &[String], timing: &mut Timing) -> i32 {
 }
 
 fn check_plan(plan: &FilePlan) -> Result<bool, FileError> {
-    let mmap = read_file_mmap(&plan.path).map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
-    let content = mmap_to_str(&mmap).map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
-    let formatted = check(content, Some(plan.options.clone())).map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
+    let mmap = read_file_mmap(&plan.path)
+        .map_err(|err| FileError::io(plan.path.clone(), err))?;
+    let content = mmap_to_str(&mmap)
+        .map_err(|err| FileError::io(plan.path.clone(), err))?;
+    let formatted = check(content, Some(plan.options.clone()))
+        .map_err(|err| FileError::parse(plan.path.clone(), err))?;
     Ok(formatted)
 }
 
@@ -413,10 +453,7 @@ fn format_files(patterns: &[String], timing: &mut Timing) -> i32 {
     }
 
     if !file_errors.is_empty() {
-        eprintln!("Errors:");
-        for error in &file_errors {
-            eprintln!("{}: {}", error.path.display(), error.message);
-        }
+        report_errors(&file_errors);
         return EXIT_FAILURE;
     }
 
@@ -447,10 +484,7 @@ fn format_files(patterns: &[String], timing: &mut Timing) -> i32 {
     }
 
     if !format_errors.is_empty() {
-        eprintln!("Errors:");
-        for error in &format_errors {
-            eprintln!("{}: {}", error.path.display(), error.message);
-        }
+        report_errors(&format_errors);
         return EXIT_FAILURE;
     }
 
@@ -461,14 +495,10 @@ fn format_files(patterns: &[String], timing: &mut Timing) -> i32 {
 }
 
 fn format_plan(plan: &FilePlan) -> Result<bool, FileError> {
-    let mmap = read_file_mmap(&plan.path).map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
-    let content = mmap_to_str(&mmap).map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
+    let mmap = read_file_mmap(&plan.path)
+        .map_err(|err| FileError::io(plan.path.clone(), err))?;
+    let content = mmap_to_str(&mmap)
+        .map_err(|err| FileError::io(plan.path.clone(), err))?;
     let changed = atomic_write_stream(&plan.path, |file| {
         let mut writer = BufWriter::new(file);
         let output = CompareWriteOutput::new(&mut writer, content);
@@ -476,10 +506,7 @@ fn format_plan(plan: &FilePlan) -> Result<bool, FileError> {
             .map_err(|err| io::Error::new(std::io::ErrorKind::InvalidData, err.to_string()))?;
         output.finish()
     })
-    .map_err(|err| FileError {
-        path: plan.path.clone(),
-        message: err.to_string(),
-    })?;
+    .map_err(|err| FileError::io(plan.path.clone(), err))?;
     Ok(changed)
 }
 

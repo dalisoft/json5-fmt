@@ -160,3 +160,20 @@ fn nearest_config_is_used() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn invalid_json_reports_message() {
+    let dir = temp_dir("invalid_json");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let file = dir.join("bad.json");
+    fs::write(&file, r#"{"a":}"#).unwrap();
+
+    let output = run(&[file.to_string_lossy().as_ref()]);
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Invalid json files"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
