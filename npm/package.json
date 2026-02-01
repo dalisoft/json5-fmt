@@ -1,0 +1,36 @@
+{
+  "name": "json5-fmt",
+  "version": "0.1.0",
+  "description": "Fastest JSON5/JSONC/JSONA formatter - 65× faster than alternatives",
+  "license": "MIT",
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": {
+    "json5-fmt": "bin/json5-fmt"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "bin/",
+    "scripts/"
+  ],
+  "scripts": {
+    "postinstall": "node scripts/postinstall.mjs"
+  },
+  "engines": {
+    "node": ">=20.19.5"
+  },
+  "keywords": [
+    "json5",
+    "jsonc",
+    "jsona",
+    "formatter",
+    "fast",
+    "rust"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dalisoft/json5-fmt"
+  }
+}

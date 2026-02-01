@@ -1,0 +1,18 @@
+[package]
+name = "json5-fmt-napi"
+version = "0.1.0"
+edition = "2021"
+authors = ["json5-fmt contributors"]
+license = "MIT"
+repository = "https://github.com/dalisoft/json5-fmt"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+json5-fmt-core = { path = "../core" }
+napi = { version = "2.16", default-features = false, features = ["napi8"] }
+napi-derive = "2.16"
+
+[build-dependencies]
+napi-build = "2.1"

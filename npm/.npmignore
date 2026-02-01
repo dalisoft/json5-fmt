@@ -1,0 +1,14 @@
+.claude/
+crates/
+target/
+Cargo.toml
+Cargo.lock
+*.log
+.DS_Store
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.git/
+bench.sh

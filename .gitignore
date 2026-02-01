@@ -1,0 +1,18 @@
+# Rust / Creates
+target
+
+# NPM
+bin
+node_modules
+
+# Extension: VSCode
+extensions/vscode/bin
+extensions/vscode/out
+
+# AI files
+docs/BENCHMARK.md
+docs/ITERATION.md
+docs/PLAN.md
+
+# OS X files
+.DS_Store

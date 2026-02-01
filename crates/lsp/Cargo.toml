@@ -1,0 +1,18 @@
+[package]
+name = "json5-fmt-lsp"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "json5-fmt-lsp"
+path = "src/main.rs"
+
+[dependencies]
+json5-fmt-core = { path = "../core" }
+tower-lsp = "0.20"
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "rt-multi-thread"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

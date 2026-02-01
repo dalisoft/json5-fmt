@@ -1,0 +1,18 @@
+[package]
+name = "json5-fmt"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "json5-fmt"
+path = "src/main.rs"
+
+[dependencies]
+json5-fmt-core = { path = "../core" }
+walkdir = "2.5"
+rayon = "1.11"
+glob = "0.3"
+memmap2 = "0.9"

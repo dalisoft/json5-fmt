@@ -1,0 +1,14 @@
+{
+  "name": "json5-fmt-workspace",
+  "private": true,
+  "workspaces": ["extensions/vscode", "npm"],
+  "version": "0.0.1",
+  "description": "High-performance JSON formatter",
+  "license": "MIT",
+  "author": "Davlatjon Shavkatov <opensource@dalisoft.uz>",
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^25.1.0",
+    "typescript": "^5.9.3"
+  }
+}

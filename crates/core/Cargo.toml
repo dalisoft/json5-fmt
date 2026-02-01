@@ -1,0 +1,19 @@
+[package]
+name = "json5-fmt-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+bumpalo.workspace = true
+memchr.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+criterion = "0.5"
+
+[[bench]]
+name = "format_bench"
+harness = false

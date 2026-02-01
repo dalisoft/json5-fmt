@@ -1,0 +1,97 @@
+{
+  "name": "json5-fmt-vscode",
+  "displayName": "json5-fmt",
+  "description": "Ultra-fast JSON/JSON5/JSONC formatter - 4× faster than Biome",
+  "version": "0.1.0",
+  "publisher": "dalisoft",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Formatters",
+    "Linters"
+  ],
+  "keywords": [
+    "json",
+    "json5",
+    "jsonc",
+    "formatter",
+    "fast",
+    "rust"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "files": [
+    "out/**",
+    "bin/**",
+    "package.json",
+    "README.md",
+    "CHANGELOG.md",
+    "TROUBLESHOOTING.md",
+    "diagnose.js"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "json5-fmt",
+      "properties": {
+        "json5-fmt.enable": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable json5-fmt formatting"
+        },
+        "json5-fmt.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "description": "Traces the communication between VS Code and the language server"
+        }
+      }
+    },
+    "languages": [
+      {
+        "id": "json5",
+        "extensions": [
+          ".json5"
+        ],
+        "aliases": [
+          "JSON5"
+        ]
+      },
+      {
+        "id": "jsona",
+        "extensions": [
+          ".jsona"
+        ],
+        "aliases": [
+          "JSONA"
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "bun run bundle",
+    "compile": "tsc -p ./",
+    "bundle": "bun build ./src/extension.ts --outfile=out/extension.js --format=cjs --platform=node --minify --packages=external --external=vscode --external=@vscode/*",
+    "watch": "bun run --watch .",
+    "package": "vsce package",
+    "publish": "vsce publish"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.7.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dalisoft/json5-fmt"
+  }
+}

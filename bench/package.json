@@ -1,0 +1,17 @@
+{
+  "name": "json5-fmt-bench",
+  "version": "0.0.0",
+  "description": "Benchmark for json5-fmt",
+  "license": "MIT",
+  "author": "",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.3.13",
+    "oxfmt": "^0.27.0",
+    "prettier": "^3.8.1"
+  }
+}
