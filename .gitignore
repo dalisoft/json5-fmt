@@ -10,9 +10,12 @@ extensions/vscode/bin
 extensions/vscode/out
 
 # AI files
-docs/BENCHMARK.md
 docs/ITERATION.md
 docs/PLAN.md
 
 # OS X files
 .DS_Store
+
+# Benchmark files
+docs/BENCHMARK.md
+bench-stats

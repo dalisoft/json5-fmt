@@ -1,0 +1,21 @@
+benchmark_steps:
+  - 1
+  - 10
+  - 250
+  - 2500
+benchmark_tools:
+  - name: biome-node
+    bin: ./bench/node_modules/.bin/biome
+    args: ["check"]
+  - name: biome-direct
+    bin: ./bench/node_modules/@biomejs/cli-darwin-arm64/biome
+    args: ["check"]
+  - name: oxfmt
+    bin: ./bench/node_modules/.bin/oxfmt
+    args: []
+  - name: prettier
+    bin: ./bench/node_modules/.bin/prettier
+    args: ["-c"]
+  - name: json5-fmt
+    bin: ./target/release/json5-fmt
+    args: []
