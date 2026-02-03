@@ -26,6 +26,15 @@
       "bin": {
         "json5-fmt": "bin/json5-fmt",
       },
+      "optionalDependencies": {
+        "json5-fmt-rs-darwin-arm64": "0.1.0",
+        "json5-fmt-rs-darwin-x64": "0.1.0",
+        "json5-fmt-rs-linux-x64-gnu": "0.1.0",
+        "json5-fmt-rs-linux-x64-musl": "0.1.0",
+        "json5-fmt-rs-linux-arm64-gnu": "0.1.0",
+        "json5-fmt-rs-linux-arm64-musl": "0.1.0",
+        "json5-fmt-rs-win32-x64-msvc": "0.1.0",
+      },
     },
   },
   "packages": {

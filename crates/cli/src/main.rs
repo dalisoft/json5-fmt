@@ -1,3 +1,5 @@
+use clap::{CommandFactory, Parser};
+use json5_fmt::Cli;
 use json5_fmt_core::config::FormatterConfig;
 use json5_fmt_core::error::ParseError;
 use json5_fmt_core::formatter::Output;
@@ -81,16 +83,6 @@ impl<W: Write> Output for CompareWriteOutput<'_, W> {
     fn ends_with_newline(&self) -> bool {
         self.last_newline
     }
-}
-
-struct Cli {
-    files: Vec<String>,
-    fix: bool,
-}
-
-#[derive(Debug)]
-enum CliExit {
-    Error(String),
 }
 
 #[derive(Debug)]
@@ -202,20 +194,32 @@ impl Timing {
 
 fn main() {
     let mut timing = Timing::new();
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let cli = match parse_args(args) {
+    let cli = match Cli::try_parse() {
         Ok(cli) => cli,
-        Err(CliExit::Error(message)) => {
-            eprintln!("{}", message);
-            print_usage();
-            exit(EXIT_USAGE);
+        Err(err) => {
+            let code = match err.kind() {
+                clap::error::ErrorKind::DisplayHelp
+                | clap::error::ErrorKind::DisplayVersion => EXIT_SUCCESS,
+                _ => EXIT_USAGE,
+            };
+            let _ = err.print();
+            exit(code);
         }
     };
     timing.mark("parse_args");
 
-    if cli.files.is_empty() {
-        print_usage();
-        exit(EXIT_USAGE);
+    if cli.version {
+        let cmd = Cli::command();
+        println!("{}", cmd.render_version());
+        exit(EXIT_SUCCESS);
+    }
+
+    if let Some(shell) = cli.completions {
+        let shell = shell.to_shell();
+        let mut cmd = Cli::command();
+        let mut stdout = io::stdout();
+        clap_complete::generate(shell, &mut cmd, "json5-fmt", &mut stdout);
+        exit(EXIT_SUCCESS);
     }
 
     let code = if cli.fix {
@@ -246,70 +250,25 @@ fn maybe_prewarm_parallel(use_parallel: bool, timing: &mut Timing) {
     timing.reset();
 }
 
-fn parse_args<I>(args: I) -> Result<Cli, CliExit>
-where
-    I: IntoIterator<Item = String>,
-{
-    let mut files = Vec::new();
-    let mut fix = false;
-    for arg in args {
-        match arg.as_str() {
-            "--fix" => fix = true,
-            _ => {
-                if arg.starts_with('-') {
-                    return Err(CliExit::Error(format!("Unknown option: {}", arg)));
-                }
-                files.push(arg);
-            }
-        }
-    }
-
-    Ok(Cli { files, fix })
-}
-
-fn print_usage() {
-    eprintln!("Usage: json5-fmt [--fix] <files...>");
-}
-
 fn check_files(patterns: &[String], timing: &mut Timing) -> i32 {
-    let files = collect_files(patterns);
-    if files.is_empty() {
-        eprintln!("No files found");
-        return EXIT_USAGE;
-    }
-    timing.mark("collect_files");
-
-    let plans = build_file_plans(&files);
-    timing.mark("resolve_config");
-
-    let use_parallel = files.len() > 64;
+    let plans = match collect_plans(patterns, timing) {
+        Ok(plans) => plans,
+        Err(code) => return code,
+    };
+    let use_parallel = plans.len() > 64;
     maybe_prewarm_parallel(use_parallel, timing);
 
-    let results: Vec<(usize, Result<bool, FileError>)> = if use_parallel {
-        plans
-            .par_iter()
-            .enumerate()
-            .map(|(idx, plan)| (idx, check_plan(plan)))
-            .collect()
-    } else {
-        plans
-            .iter()
-            .enumerate()
-            .map(|(idx, plan)| (idx, check_plan(plan)))
-            .collect()
-    };
+    let results = map_plans(&plans, use_parallel, check_plan);
     timing.mark("check");
 
     let mut file_errors = Vec::new();
     let mut valid = Vec::new();
     let mut needs_fix = Vec::new();
 
-    let mut ordered = results;
-    ordered.sort_by_key(|(idx, _)| *idx);
-    for (idx, result) in ordered {
+    for (plan, result) in plans.iter().zip(results) {
         match result {
-            Ok(true) => valid.push(plans[idx].path.clone()),
-            Ok(false) => needs_fix.push(plans[idx].path.clone()),
+            Ok(true) => valid.push(plan.path.clone()),
+            Ok(false) => needs_fix.push(plan.path.clone()),
             Err(error) => file_errors.push(error),
         }
     }
@@ -411,40 +370,19 @@ where
 }
 
 fn format_files(patterns: &[String], timing: &mut Timing) -> i32 {
-    let files = collect_files(patterns);
-    if files.is_empty() {
-        eprintln!("No files found");
-        return EXIT_USAGE;
-    }
-    timing.mark("collect_files");
-
-    let plans = build_file_plans(&files);
-    timing.mark("resolve_config");
-
-    let use_parallel = files.len() > 64;
+    let plans = match collect_plans(patterns, timing) {
+        Ok(plans) => plans,
+        Err(code) => return code,
+    };
+    let use_parallel = plans.len() > 64;
     maybe_prewarm_parallel(use_parallel, timing);
 
-    let check_results: Vec<(usize, Result<bool, FileError>)> = if use_parallel {
-        plans
-            .par_iter()
-            .enumerate()
-            .map(|(idx, plan)| (idx, check_plan(plan)))
-            .collect()
-    } else {
-        plans
-            .iter()
-            .enumerate()
-            .map(|(idx, plan)| (idx, check_plan(plan)))
-            .collect()
-    };
+    let check_results = map_plans(&plans, use_parallel, check_plan);
     timing.mark("check");
-
-    let mut ordered = check_results;
-    ordered.sort_by_key(|(idx, _)| *idx);
 
     let mut file_errors = Vec::new();
     let mut to_fix = Vec::new();
-    for (idx, result) in ordered {
+    for (idx, result) in check_results.into_iter().enumerate() {
         match result {
             Ok(true) => {}
             Ok(false) => to_fix.push(idx),
@@ -457,25 +395,19 @@ fn format_files(patterns: &[String], timing: &mut Timing) -> i32 {
         return EXIT_FAILURE;
     }
 
-    let format_results: Vec<(usize, Result<bool, FileError>)> = if use_parallel {
+    let format_results: Vec<Result<bool, FileError>> = if use_parallel {
         to_fix
             .par_iter()
-            .map(|&idx| (idx, format_plan(&plans[idx])))
+            .map(|&idx| format_plan(&plans[idx]))
             .collect()
     } else {
-        to_fix
-            .iter()
-            .map(|&idx| (idx, format_plan(&plans[idx])))
-            .collect()
+        to_fix.iter().map(|&idx| format_plan(&plans[idx])).collect()
     };
     timing.mark("format");
 
-    let mut ordered_format = format_results;
-    ordered_format.sort_by_key(|(idx, _)| *idx);
-
     let mut changed = Vec::new();
     let mut format_errors = Vec::new();
-    for (idx, result) in ordered_format {
+    for (idx, result) in to_fix.into_iter().zip(format_results) {
         match result {
             Ok(true) => changed.push(plans[idx].path.clone()),
             Ok(false) => {}
@@ -508,6 +440,31 @@ fn format_plan(plan: &FilePlan) -> Result<bool, FileError> {
     })
     .map_err(|err| FileError::io(plan.path.clone(), err))?;
     Ok(changed)
+}
+
+fn collect_plans(patterns: &[String], timing: &mut Timing) -> Result<Vec<FilePlan>, i32> {
+    let files = collect_files(patterns);
+    if files.is_empty() {
+        eprintln!("No files found");
+        return Err(EXIT_USAGE);
+    }
+    timing.mark("collect_files");
+
+    let plans = build_file_plans(&files);
+    timing.mark("resolve_config");
+    Ok(plans)
+}
+
+fn map_plans<T, F>(plans: &[FilePlan], use_parallel: bool, f: F) -> Vec<T>
+where
+    F: Fn(&FilePlan) -> T + Sync + Send,
+    T: Send,
+{
+    if use_parallel {
+        plans.par_iter().map(f).collect()
+    } else {
+        plans.iter().map(f).collect()
+    }
 }
 
 fn collect_files(patterns: &[String]) -> Vec<PathBuf> {
@@ -694,26 +651,6 @@ mod tests {
         assert_eq!(files[0], json_path);
 
         let _ = fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn test_parse_args_fix_and_files() {
-        let cli = parse_args(vec!["--fix".into(), "a.json".into()]).unwrap();
-        assert!(cli.fix);
-        assert_eq!(cli.files, vec!["a.json"]);
-    }
-
-    #[test]
-    fn test_parse_args_unknown_option() {
-        let result = parse_args(vec!["--nope".into()]);
-        assert!(matches!(result, Err(CliExit::Error(_))));
-    }
-
-    #[test]
-    fn test_parse_args_no_fix() {
-        let cli = parse_args(vec!["a.json".into(), "b.json".into()]).unwrap();
-        assert!(!cli.fix);
-        assert_eq!(cli.files, vec!["a.json", "b.json"]);
     }
 
     #[test]

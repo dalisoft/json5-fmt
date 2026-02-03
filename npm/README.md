@@ -38,22 +38,6 @@ json5-fmt input1.jsonc input2.jsona
 json5-fmt --fix file.json5
 ```
 
-## API Usage
-
-```javascript
-import { format, check } from 'json5-fmt';
-
-// Format code
-const formatted = format('{"name":"example"}', {
-  indentWidth: 2,
-  outputFormat: 'json5'
-});
-
-// Check if formatted
-const isFormatted = check('{"name": "example"}');
-console.log(isFormatted); // true or false
-```
-
 ## Configuration
 
 Formats are auto-detected by file extension:
@@ -62,14 +46,7 @@ Formats are auto-detected by file extension:
 - `.json5` → JSON5 (full features)
 - `.jsona` → JSONA (with annotations)
 
-### Options
-
-```typescript
-interface FormatOptions {
-  indentWidth?: number;      // Default: 2
-  outputFormat?: 'json' | 'jsonc' | 'json5' | 'jsona';
-}
-```
+CLI formatting options come from config files (Prettier-compatible subset).
 
 ## Platform Support
 

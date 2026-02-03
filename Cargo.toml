@@ -27,3 +27,11 @@ opt-level = 3
 
 [profile.release.build-override]
 opt-level = 0
+
+[profile.release-small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

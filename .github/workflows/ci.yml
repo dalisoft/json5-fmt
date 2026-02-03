@@ -1,0 +1,196 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  verify-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Verify version consistency
+        run: node scripts/verify-versions.mjs
+
+  test-bench:
+    needs: verify-versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test-bench
+      - name: Cache bun
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            bench/node_modules
+          key: bun-bench-${{ runner.os }}-${{ hashFiles('bench/bun.lock', 'bench/package.json') }}
+      - name: Install hyperfine
+        run: sudo apt-get update && sudo apt-get install -y hyperfine
+      - name: Build CLI release (bench target)
+        run: cargo build -p json5-fmt --release
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Install bench dependencies
+        working-directory: bench
+        run: bun install --frozen-lockfile
+      - name: Build bench-stats
+        run: cargo build --release --manifest-path bench/Cargo.toml
+      - name: Run benchmarks
+        run: |
+          export PATH="$PWD/bench/node_modules/.bin:$PATH"
+          ./bench/target/release/bench-stats
+
+  build-core:
+    needs: test-bench
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-core
+      - name: Package core crate
+        run: cargo package -p json5-fmt-core
+      - name: Upload core crate
+        uses: actions/upload-artifact@v4
+        with:
+          name: json5-fmt-core
+          path: target/package/json5-fmt-core-*.crate
+
+  build-vscode:
+    needs: test-bench
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v1
+        with:
+          bun-version: latest
+      - name: Cache bun
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            node_modules
+            extensions/vscode/node_modules
+          key: bun-vscode-${{ runner.os }}-${{ hashFiles('bun.lock', 'extensions/vscode/package.json', 'package.json') }}
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Bundle extension
+        working-directory: extensions/vscode
+        run: bun run bundle
+      - name: Package VSIX
+        working-directory: extensions/vscode
+        run: bunx vsce package --out ../../json5-fmt-vscode.vsix
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: json5-fmt-vscode.vsix
+          path: json5-fmt-vscode.vsix
+
+  build-artifacts:
+    needs: test-bench
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            cli_artifact: json5-fmt-cli-darwin-aarch64
+            lsp_artifact: json5-fmt-lsp-darwin-aarch64
+            bin_ext: ""
+          - os: macos-13
+            target: x86_64-apple-darwin
+            cli_artifact: json5-fmt-cli-darwin-x64
+            lsp_artifact: json5-fmt-lsp-darwin-x64
+            bin_ext: ""
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            cli_artifact: json5-fmt-cli-linux-x64-gnu
+            lsp_artifact: json5-fmt-lsp-linux-x64-gnu
+            bin_ext: ""
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            cli_artifact: json5-fmt-cli-linux-x64-musl
+            lsp_artifact: json5-fmt-lsp-linux-x64-musl
+            bin_ext: ""
+          - os: ubuntu-24.04-arm64
+            target: aarch64-unknown-linux-gnu
+            cli_artifact: json5-fmt-cli-linux-arm64-gnu
+            lsp_artifact: json5-fmt-lsp-linux-arm64-gnu
+            bin_ext: ""
+          - os: ubuntu-24.04-arm64
+            target: aarch64-unknown-linux-musl
+            cli_artifact: json5-fmt-cli-linux-arm64-musl
+            lsp_artifact: json5-fmt-lsp-linux-arm64-musl
+            bin_ext: ""
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            cli_artifact: json5-fmt-cli-win32-x64-msvc
+            lsp_artifact: json5-fmt-lsp-win32-x64-msvc
+            bin_ext: ".exe"
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: -C target-cpu=native
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-${{ matrix.target }}
+      - name: Install musl tools (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Configure musl linker
+        if: runner.os == 'Linux' && contains(matrix.target, 'musl')
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_env=$(echo "${{ matrix.target }}" | tr '[:lower:]-' '[:upper:]_')
+          echo "CARGO_TARGET_${target_env}_LINKER=musl-gcc" >> "$GITHUB_ENV"
+          echo "CC=musl-gcc" >> "$GITHUB_ENV"
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+      - name: Build CLI
+        run: cargo build -p json5-fmt --release --target ${{ matrix.target }}
+      - name: Build LSP
+        run: cargo build -p json5-fmt-lsp --release --target ${{ matrix.target }}
+      - name: Prepare artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          TARGET="${{ matrix.target }}"
+          BIN_EXT="${{ matrix.bin_ext }}"
+
+          CLI_BIN="json5-fmt${BIN_EXT}"
+          LSP_BIN="json5-fmt-lsp${BIN_EXT}"
+
+          CLI_SRC="target/${TARGET}/release/${CLI_BIN}"
+          LSP_SRC="target/${TARGET}/release/${LSP_BIN}"
+
+          mkdir -p dist/cli dist/lsp
+          cp "${CLI_SRC}" "dist/cli/${CLI_BIN}"
+          cp "${LSP_SRC}" "dist/lsp/${LSP_BIN}"
+      - name: Upload CLI
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.cli_artifact }}
+          path: dist/cli/*
+      - name: Upload LSP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.lsp_artifact }}
+          path: dist/lsp/*

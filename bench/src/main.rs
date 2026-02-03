@@ -354,6 +354,11 @@ fn main() -> io::Result<()> {
         .and_then(|v| v.parse().ok())
         .unwrap_or(20)
         .max(1);
+    let bench_runs: usize = env::var("BENCH_RUNS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3)
+        .max(1);
 
     let tools = resolve_tools(&root_dir, &config.benchmark_tools);
     run_hooks(&root_dir, &config.hooks, "before_all")?;
@@ -373,7 +378,8 @@ fn main() -> io::Result<()> {
     line!(&mut out, "## Commands")?;
     line!(
         &mut out,
-        "- ./bench/bench-stats (hyperfine --shell none --warmup 1 --runs 3)"
+        "- ./bench/bench-stats (hyperfine --shell none --warmup 1 --runs {})",
+        bench_runs
     )?;
     for tool in &tools {
         if tool.missing {
@@ -407,7 +413,7 @@ fn main() -> io::Result<()> {
         run_hooks(&root_dir, &config.hooks, "before_each")?;
         generate_files(&files_dir, *step)?;
 
-        let md_path = run_hyperfine(&root_dir, &files_dir, &tools)?;
+        let md_path = run_hyperfine(&root_dir, &files_dir, &tools, bench_runs)?;
         append_hyperfine_markdown(&mut out, &md_path)?;
         let _ = fs::remove_file(md_path);
         line!(&mut out)?;
@@ -417,6 +423,8 @@ fn main() -> io::Result<()> {
         run_hooks(&root_dir, &config.hooks, "after_each")?;
     }
 
+    out.flush()?;
+    drop(out);
     run_hooks(&root_dir, &config.hooks, "after_all")?;
     Ok(())
 }
@@ -1030,6 +1038,7 @@ fn resolve_tools(root: &Path, tools: &[BenchTool]) -> Vec<ResolvedTool> {
 
 fn run_hooks(root: &Path, hooks: &[Hook], hook_type: &str) -> io::Result<()> {
     for hook in hooks.iter().filter(|h| h.hook_type == hook_type) {
+        ensure_bench_node_modules(root, &hook.command)?;
         let mut args = parse_command(&hook.command)?;
         if let Some(resolved) = resolve_hook_bin(root, &args[0]) {
             args[0] = resolved;
@@ -1048,6 +1057,19 @@ fn run_hooks(root: &Path, hooks: &[Hook], hook_type: &str) -> io::Result<()> {
             return Err(io::Error::new(
                 io::ErrorKind::Other,
                 format!("hook `{}` failed with status {status}", hook.command),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_bench_node_modules(root: &Path, command: &str) -> io::Result<()> {
+    if command.contains("bench/node_modules/.bin") {
+        let bench_node_modules = root.join("bench/node_modules");
+        if !bench_node_modules.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "bench/node_modules is missing; run `bun install` or `npm install` in bench/",
             ));
         }
     }
@@ -1127,15 +1149,20 @@ fn cleanup_files(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn run_hyperfine(root: &Path, files_dir: &Path, tools: &[ResolvedTool]) -> io::Result<PathBuf> {
+fn run_hyperfine(
+    root: &Path,
+    files_dir: &Path,
+    tools: &[ResolvedTool],
+    runs: usize,
+) -> io::Result<PathBuf> {
     let mut args: Vec<String> = Vec::with_capacity(8 + tools.len() * 3);
     args.push("--shell".into());
     args.push("none".into());
     args.push("--warmup".into());
     args.push("1".into());
     args.push("--runs".into());
-    args.push("3".into());
-    args.push("--ignore-failure".into());
+    args.push(runs.to_string());
+    args.push("--show-output".into());
 
     for tool in tools {
         if tool.missing {
@@ -1167,7 +1194,10 @@ fn run_hyperfine(root: &Path, files_dir: &Path, tools: &[ResolvedTool]) -> io::R
         .stderr(Stdio::inherit())
         .status()?;
     if !status.success() {
-        eprintln!("hyperfine exited with status {status}");
+        return Err(io::Error::new(
+            io::ErrorKind::Other,
+            format!("hyperfine exited with status {status}"),
+        ));
     }
     Ok(tmp_path)
 }

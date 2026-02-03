@@ -21,4 +21,4 @@ benchmark_tools:
     args: []
 hooks:
   - type: after_all
-    command: prettier --ignore-path /dev/null --write docs
+    command: ./bench/node_modules/.bin/prettier --ignore-path /dev/null --write docs

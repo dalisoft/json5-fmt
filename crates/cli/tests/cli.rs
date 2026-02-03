@@ -31,6 +31,30 @@ fn usage_error_unknown_option() {
 }
 
 #[test]
+fn help_exits_zero() {
+    let output = run(&["--help"]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn help_short_exits_zero() {
+    let output = run(&["-h"]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn version_exits_zero() {
+    let output = run(&["--version"]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
+fn version_short_exits_zero() {
+    let output = run(&["-v"]);
+    assert_eq!(output.status.code(), Some(0));
+}
+
+#[test]
 fn check_success_exit_zero() {
     let dir = temp_dir("check_ok");
     let _ = fs::remove_dir_all(&dir);
@@ -89,6 +113,28 @@ fn fix_success_writes_file() {
     fs::write(&file, r#"{"a":1}"#).unwrap();
 
     let output = run(&["--fix", file.to_string_lossy().as_ref()]);
+    assert_eq!(output.status.code(), Some(0));
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains(&file.display().to_string()));
+
+    let actual = fs::read_to_string(&file).unwrap();
+    let expected = format(r#"{"a":1}"#, Some(FormatOptions::json())).unwrap();
+    assert_eq!(actual, expected);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn fix_short_flag_writes_file() {
+    let dir = temp_dir("fix_short_ok");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    let file = dir.join("one.json");
+    fs::write(&file, r#"{"a":1}"#).unwrap();
+
+    let output = run(&["-f", file.to_string_lossy().as_ref()]);
     assert_eq!(output.status.code(), Some(0));
 
     let stdout = String::from_utf8_lossy(&output.stdout);

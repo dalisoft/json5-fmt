@@ -4,17 +4,22 @@
   "description": "Fastest JSON5/JSONC/JSONA formatter - 65× faster than alternatives",
   "license": "MIT",
   "type": "module",
-  "main": "index.js",
-  "types": "index.d.ts",
   "bin": {
     "json5-fmt": "bin/json5-fmt"
   },
   "files": [
-    "index.js",
-    "index.d.ts",
     "bin/",
     "scripts/"
   ],
+  "optionalDependencies": {
+    "json5-fmt-rs-darwin-arm64": "0.1.0",
+    "json5-fmt-rs-darwin-x64": "0.1.0",
+    "json5-fmt-rs-linux-x64-gnu": "0.1.0",
+    "json5-fmt-rs-linux-x64-musl": "0.1.0",
+    "json5-fmt-rs-linux-arm64-gnu": "0.1.0",
+    "json5-fmt-rs-linux-arm64-musl": "0.1.0",
+    "json5-fmt-rs-win32-x64-msvc": "0.1.0"
+  },
   "scripts": {
     "postinstall": "node scripts/postinstall.mjs"
   },

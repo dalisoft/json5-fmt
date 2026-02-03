@@ -17,5 +17,9 @@ docs/PLAN.md
 .DS_Store
 
 # Benchmark files
-docs/BENCHMARK.md
+#docs/BENCHMARK.md
 bench-stats
+
+# CLI man and completions
+# TODO: for now only
+docs/cli

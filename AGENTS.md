@@ -20,7 +20,7 @@ The formatter must support input dialects:
 ## Source-of-truth files in this repo (MUST READ FIRST)
 
 - @./docs/REFERENCE-BENCHMARK.md (reference + required benchmark context) — **DO NOT EDIT**
-- @./bench/bench.sh (benchmark script to use)
+- @./bench/bench-stats (benchmark script to use)
 - @./.prettierrc (example config style / fields to support)
 - Any existing `docs/BENCHMARK.md` and `docs/ITERATION.md` (create if missing)
 
@@ -43,7 +43,6 @@ Implement (or adapt to existing layout):
 - `crates/core/` (or equivalent): parsing + formatting + config + diagnostics
 - `crates/cli/` (or equivalent): `json5-fmt` binary
 - `crates/lsp/` (or equivalent): LSP server
-- `crates/napi/` (or equivalent): NAPI binding
 - `extensions/vscode/` (or equivalent): VS Code extension that launches/uses the LSP
 
 Keep duplication minimal: CLI/LSP/VSCode must reuse the core library.
@@ -143,7 +142,7 @@ The LSP must not reimplement formatting logic; it should be a thin adapter over 
 
 ## Benchmarking requirements
 
-- Use @./bench.sh as the benchmark runner.
+- Use @./bench/bench-stats as the benchmark runner.
 - Always update `docs/BENCHMARK.md` with:
   - machine info (CPU, RAM, OS)
   - command(s) executed
@@ -180,7 +179,7 @@ Do not record ideas that didn’t help.
 Primary implementation is Rust (current).
 You may prototype alternatives (Zig/Go/C++) ONLY if:
 
-- you can benchmark them using the same @./bench/bench.sh method, and
+- you can benchmark them using the same @./bench/bench-stats method, and
 - results are clearly better, and
 - integration cost (CLI+LSP+VSCode) remains acceptable.
 
@@ -193,7 +192,7 @@ Goal: make performance consistent even when warmup=0 in the benchmark workflow.
 
 You must:
 
-- reproduce it reliably with @./bench/bench.sh,
+- reproduce it reliably with @./bench/bench-stats,
 - identify the root cause (profiling / instrumentation),
 - fix it (or reduce it to negligible),
 - add a regression benchmark or test to prevent it returning.
@@ -222,3 +221,10 @@ Stop only when:
 - Tests pass,
 - Benchmarks meet targets (or best-possible with proven constraints),
 - Warmup bug is resolved with evidence.
+
+## CI / Release policy (repo-specific)
+
+- Version source of truth: root `package.json` version.
+- CI must verify versions across `Cargo.toml` workspace, `npm/package.json`, and `extensions/vscode/package.json`.
+- CI must run tests + bench before release builds.
+- Release artifacts must be published with stable names (CLI/LSP per platform, `json5-fmt-core`, `json5-fmt-vscode.vsix`).
